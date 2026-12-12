@@ -9,6 +9,7 @@ let mainWindow;
 let tray;
 let serverProcess;
 let windowStateSaveTimer;
+let appPort = 3000;
 
 const getWindowStatePath = () => path.join(app.getPath('userData'), 'window-state.json');
 
@@ -61,11 +62,13 @@ const getBrowserWindowOptions = () => {
   };
 };
 
+const getDashboardUrl = () => `http://localhost:${appPort}`;
+
 function createWindow() {
   const savedState = loadWindowState();
   mainWindow = new BrowserWindow(getBrowserWindowOptions());
 
-  mainWindow.loadURL('http://localhost:3000');
+  mainWindow.loadURL(getDashboardUrl());
 
   if (process.argv.includes('--dev')) {
     mainWindow.webContents.openDevTools();
@@ -120,7 +123,7 @@ function openWindow() {
 
   mainWindow = new BrowserWindow(getBrowserWindowOptions());
 
-  mainWindow.loadURL('http://localhost:3000');
+  mainWindow.loadURL(getDashboardUrl());
 
   const savedState = loadWindowState();
   if (savedState.isMaximized) {
@@ -146,36 +149,76 @@ function openWindow() {
 
 function startServer() {
   const { spawn } = require('child_process');
-  
-  // Check if server is already running on port 3000
-  const net = require('net');
-  const checkPort = (port) => new Promise((resolve) => {
-    const s = net.createServer();
-    s.once('error', () => resolve(true));
-    s.once('listening', () => { s.close(); resolve(false); });
-    s.listen(port);
+
+  const checkServer = () => new Promise((resolve) => {
+    const req = require('http').get('http://localhost:3000', (res) => {
+      let body = '';
+
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        body += chunk;
+      });
+
+      res.on('end', () => {
+        resolve(res.statusCode === 200 && body.includes('Alpaca Trading Dashboard'));
+      });
+    });
+    req.on('error', () => resolve(false));
+    req.setTimeout(2000, () => { req.destroy(); resolve(false); });
   });
 
   (async () => {
-    const inUse = await checkPort(3000);
-    if (inUse) {
+    const serverRunning = await checkServer();
+    if (serverRunning) {
       console.log('[Server] Port 3000 already in use, skipping server start');
+      appPort = 3000;
       createWindow();
       return;
     }
 
     serverProcess = spawn('node', ['server.js'], {
       cwd: path.join(__dirname, '..'),
-      stdio: 'inherit'
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+
+    let resolved = false;
+    const resolvePort = (port) => {
+      if (resolved) return;
+      resolved = true;
+      appPort = port;
+      createWindow();
+    };
+
+    serverProcess.stdout.on('data', (data) => {
+      const line = data.toString();
+      process.stdout.write('[Server] ' + line);
+      const match = line.match(/Running on http:\/\/localhost:(\d+)/);
+      if (match) {
+        resolvePort(Number.parseInt(match[1], 10));
+      }
+    });
+
+    serverProcess.stderr.on('data', (data) => {
+      process.stderr.write('[Server Error] ' + data.toString());
     });
 
     serverProcess.on('error', (err) => {
       console.error('[Server] Failed to start:', err.message);
     });
 
+    serverProcess.on('exit', (code) => {
+      if (!resolved && code !== 0) {
+        console.error('[Server] Exited before reporting a port');
+      }
+    });
+
     setTimeout(() => {
-      createWindow();
-    }, 1500);
+      if (!resolved) {
+        console.warn('[Server] Startup timed out, opening dashboard on port 3000');
+        appPort = 3000;
+        createWindow();
+      }
+    }, 15000);
   })();
 }
 

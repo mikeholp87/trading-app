@@ -114,6 +114,14 @@ const attemptReconnect = () => {
 const initWebSocketServer = (server) => {
   serverWs = new WebSocket.Server({ server, path: '/ws' });
 
+  serverWs.on('error', (error) => {
+    if (error.code === 'EADDRINUSE') {
+      return;
+    }
+
+    console.error('[WS] Server error:', error.message);
+  });
+
   serverWs.on('connection', (ws) => {
     console.log('[WS] Client connected');
     clients.add(ws);
