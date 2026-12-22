@@ -67,7 +67,7 @@
   },
   "homepage": "https://github.com/mikeholp87/trading-app#readme",
   "dependencies": {
-    "axios": "^1.7.0",
+    "axios": "^1.21.0",
     "dotenv": "^16.4.0",
     "express": "^4.19.0",
     "ws": "^8.17.0"
